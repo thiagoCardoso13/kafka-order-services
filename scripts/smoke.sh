@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # On a running Compose stack: places an order that is accepted and one that is declined, waits for the
-# payment service to settle them and shows the events that went through Kafka.
+# payment service to settle them, then shows the notifications and the events that went through Kafka.
 set -euo pipefail
 
 place() { # unit price -> order id
@@ -23,6 +23,20 @@ await_status() { # order id, expected status
   exit 1
 }
 
+show_notification() { # order id, expected subject
+  local found=""
+  for _ in $(seq 1 30); do
+    found=$(curl -fsS "http://localhost:8083/notifications?orderId=$1")
+    if [[ $found == *"$2"* ]]; then
+      echo "Notification: $found"
+      return
+    fi
+    sleep 1
+  done
+  echo "No notification \"$2\" for order $1: $found"
+  exit 1
+}
+
 show_events() { # topic, order id
   # The consumer exits with an error when the timeout ends it, so its status is ignored and the output checked.
   local events
@@ -35,6 +49,8 @@ accepted=$(place 24.95)
 declined=$(place 600)
 await_status "$accepted" CONFIRMED
 await_status "$declined" CANCELLED
+show_notification "$accepted" "Your order is confirmed"
+show_notification "$declined" "Your order was cancelled"
 show_events orders.placed "$accepted"
 show_events payments.results "$accepted"
 show_events payments.results "$declined"

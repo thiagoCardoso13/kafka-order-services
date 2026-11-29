@@ -1,6 +1,23 @@
 spring:
   application:
     name: notification-service
+  # Its own database: services share none. Compose overrides these defaults with environment variables.
+  datasource:
+    url: jdbc:postgresql://localhost:5433/notifications
+    username: notifications
+    password: ${DB_PASSWORD:notifications-local}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  kafka:
+    bootstrap-servers: localhost:9092
+    consumer:
+      group-id: notification-service
+      auto-offset-reset: earliest
+  mvc:
+    problemdetails:
+      enabled: true
 
 server:
   port: 8083

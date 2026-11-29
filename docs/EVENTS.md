@@ -29,7 +29,8 @@ Published by order-service after an order is committed. 3 partitions. Consumed b
 
 ## `payments.results`
 
-Published by payment-service. 3 partitions. Consumed by order-service.
+Published by payment-service. 3 partitions. Consumed by order-service and
+notification-service, each in its own consumer group, so both receive every result.
 
 ```json
 {
@@ -52,7 +53,8 @@ simulated: it fails when the amount is above 1000.00 EUR. order-service moves a 
 
 An event can be delivered more than once: a consumer that stops before committing its offset reads
 the event again. A repeated order produces a second result with a new `eventId`; order-service
-ignores it because the order is no longer pending.
+ignores it because the order is no longer pending. notification-service does not detect it yet and
+records the same message again (fixed in phase 4).
 
 ## Known limitations
 
@@ -62,5 +64,5 @@ service stops first, the order is saved but the event is lost. Phase 4 replaces 
 transactional outbox.
 
 A consumer that cannot process an event retries it a few times without waiting and then skips it,
-logging the error. After a short outage an order can therefore stay `PENDING`. Phase 4 adds delayed
+logging the error. After a short outage an order can therefore stay `PENDING`, or a notification can be missing. Phase 4 adds delayed
 retries and a dead-letter topic.

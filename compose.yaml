@@ -1,5 +1,5 @@
-# Local environment: one Kafka broker (KRaft, no ZooKeeper), PostgreSQL and the three services.
-# The database password is a local default; PostgreSQL is not published outside the Compose network.
+# Local environment: one Kafka broker (KRaft, no ZooKeeper), two PostgreSQL databases and the three services.
+# The database passwords are local defaults; the databases are not published outside the Compose network.
 services:
   kafka:
     image: apache/kafka:4.4.0
@@ -33,6 +33,20 @@ services:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "orders", "-d", "orders"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  notification-postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: notifications
+      POSTGRES_USER: notifications
+      POSTGRES_PASSWORD: ${NOTIFICATION_DB_PASSWORD:-notifications-local}
+    volumes:
+      - notification-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "notifications", "-d", "notifications"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -84,10 +98,16 @@ services:
       context: .
       args:
         SERVICE: notification-service
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://notification-postgres:5432/notifications
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD:-notifications-local}
     ports:
       - "127.0.0.1:8083:8083"
     depends_on:
       kafka:
+        condition: service_healthy
+      notification-postgres:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:8083/actuator/health"]
@@ -98,3 +118,4 @@ services:
 
 volumes:
   postgres-data:
+  notification-data:
