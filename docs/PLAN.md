@@ -47,4 +47,4 @@ quota first).
 5. End-to-end tests with Testcontainers, including duplicate delivery and a service being down.
    Done on 2026-11-29 in `e2e-tests`.
 6. Present: README, diagram, demo GIF, portfolio, LinkedIn. README, GIF, portfolio and
-   LinkedIn project entry done on 2026-11-29; the LinkedIn post is still to be scheduled.
+   LinkedIn project entry done on 2026-11-29; the LinkedIn post is scheduled for 2027-01-12.
