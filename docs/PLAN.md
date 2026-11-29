@@ -36,7 +36,9 @@ quota first).
 1. Order service: REST API, PostgreSQL, publish `OrderPlaced`. Event contracts documented. Done on
    2026-11-29 ([EVENTS.md](EVENTS.md)); the event can be lost if Kafka stays down, until phase 4.
 2. Payment service: consume orders, simulate the payment, publish the result. The order service
-   updates the order status (confirmed or cancelled).
+   updates the order status (confirmed or cancelled). Done on 2026-11-29: payments above
+   1000.00 EUR fail; checked in Compose that an order placed while the payment service is stopped
+   is confirmed after it starts again.
 3. Notification service: consume results and record the message that would be sent.
 4. Reliability: transactional outbox, idempotent consumers, retries and a dead-letter topic.
 5. End-to-end tests with Testcontainers, including duplicate delivery and a service being down.

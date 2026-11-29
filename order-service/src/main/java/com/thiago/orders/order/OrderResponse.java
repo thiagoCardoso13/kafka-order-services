@@ -8,13 +8,15 @@ import java.util.UUID;
 public record OrderResponse(
         UUID id,
         OrderStatus status,
+        String paymentFailureReason,
         String customerEmail,
         BigDecimal totalAmount,
         Instant createdAt,
         List<OrderItem> items) {
 
     static OrderResponse from(Order order) {
-        return new OrderResponse(order.getId(), order.getStatus(), order.getCustomerEmail(), order.getTotalAmount(),
+        return new OrderResponse(order.getId(), order.getStatus(), order.getPaymentFailureReason(),
+                order.getCustomerEmail(), order.getTotalAmount(),
                 order.getCreatedAt(), order.getItems());
     }
 }

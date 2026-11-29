@@ -12,6 +12,9 @@ spring:
       ddl-auto: validate
   kafka:
     bootstrap-servers: localhost:9092
+    consumer:
+      group-id: order-service
+      auto-offset-reset: earliest
     producer:
       acks: all
       properties:

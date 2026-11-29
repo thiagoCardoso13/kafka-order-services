@@ -3,7 +3,8 @@
 Order, payment and notification services in Java that talk to each other through Kafka events.
 
 **Work in progress.** The order service stores orders in PostgreSQL and publishes an `OrderPlaced`
-event to Kafka. The payment and notification services are still empty. See [the plan](docs/PLAN.md)
+event to Kafka. The payment service consumes it, simulates the payment and publishes the result,
+which confirms or cancels the order. The notification service is still empty. See [the plan](docs/PLAN.md)
 and [the event contracts](docs/EVENTS.md).
 
 ## Run
@@ -23,11 +24,13 @@ curl -i -X POST http://localhost:8081/orders -H 'Content-Type: application/json'
   -d '{"customerEmail":"ana@example.com","items":[{"product":"Keyboard","quantity":2,"unitPrice":24.95}]}'
 ```
 
-`GET /orders/{id}` returns the order. `scripts/smoke.sh` places an order and shows its event in Kafka.
+`GET /orders/{id}` returns the order: `PENDING` at first, then `CONFIRMED`, or `CANCELLED` when the
+total is above 1000.00 EUR (the payment is simulated). `scripts/smoke.sh` tries both and shows the
+events in Kafka.
 
 ## Test
 
-Needs Java 21 and Docker (the tests start PostgreSQL and Kafka with Testcontainers).
+Needs Java 21 and Docker (the tests start PostgreSQL and Kafka in containers with Testcontainers).
 
 ```bash
 ./mvnw verify

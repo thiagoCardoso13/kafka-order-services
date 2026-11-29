@@ -32,6 +32,9 @@ public class Order {
     @Column(nullable = false)
     private OrderStatus status;
 
+    @Column(name = "payment_failure_reason")
+    private String paymentFailureReason;
+
     @Column(name = "total_amount", nullable = false)
     private BigDecimal totalAmount;
 
@@ -57,6 +60,25 @@ public class Order {
         // PostgreSQL keeps microseconds: truncate so the saved and the returned values match.
         order.createdAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
         return order;
+    }
+
+    /**
+     * Applies the payment outcome to a pending order. An order that already has an outcome is left alone,
+     * so receiving the same result twice does no harm.
+     *
+     * @return whether the order changed
+     */
+    public boolean applyPayment(boolean succeeded, String failureReason) {
+        if (status != OrderStatus.PENDING) {
+            return false;
+        }
+        status = succeeded ? OrderStatus.CONFIRMED : OrderStatus.CANCELLED;
+        paymentFailureReason = succeeded ? null : failureReason;
+        return true;
+    }
+
+    public String getPaymentFailureReason() {
+        return paymentFailureReason;
     }
 
     public UUID getId() {

@@ -1,6 +1,18 @@
 spring:
   application:
     name: payment-service
+  kafka:
+    bootstrap-servers: localhost:9092
+    consumer:
+      group-id: payment-service
+      # A new group starts at the oldest event, so orders placed before the service first ran are not skipped.
+      auto-offset-reset: earliest
+    producer:
+      acks: all
+
+payment:
+  # The simulation declines any order above this amount (EUR).
+  limit: 1000.00
 
 server:
   port: 8082

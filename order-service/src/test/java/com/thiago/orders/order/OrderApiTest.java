@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.awaitility.Awaitility;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
@@ -24,6 +25,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -59,6 +61,9 @@ class OrderApiTest {
 
     @Autowired
     private OrderRepository orders;
+
+    @Autowired
+    private KafkaTemplate<String, String> template;
 
     @Test
     void storesTheOrderAndPublishesOneEvent() throws Exception {
@@ -106,6 +111,66 @@ class OrderApiTest {
     @Test
     void answersNotFoundForAnUnknownOrder() throws Exception {
         mvc.perform(get("/orders/{id}", UUID.randomUUID())).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void confirmsAPaidOrder() throws Exception {
+        String id = placeOrder();
+
+        paymentResult(id, "SUCCEEDED", "null");
+
+        awaitStatus(id, OrderStatus.CONFIRMED);
+        mvc.perform(get("/orders/{id}", id)).andExpect(jsonPath("$.paymentFailureReason").isEmpty());
+    }
+
+    @Test
+    void cancelsADeclinedOrderAndIgnoresLaterResults() throws Exception {
+        String id = placeOrder();
+
+        paymentResult(id, "FAILED", "\"AMOUNT_OVER_LIMIT\"");
+        awaitStatus(id, OrderStatus.CANCELLED);
+        // The same key keeps these in one partition, so the marker is processed after the contradicting result.
+        paymentResult(id, "SUCCEEDED", "null");
+        String marker = placeOrder();
+        paymentResult(id, marker, "SUCCEEDED", "null");
+        awaitStatus(marker, OrderStatus.CONFIRMED);
+
+        mvc.perform(get("/orders/{id}", id))
+                .andExpect(jsonPath("$.status").value("CANCELLED"))
+                .andExpect(jsonPath("$.paymentFailureReason").value("AMOUNT_OVER_LIMIT"));
+    }
+
+    @Test
+    void doesNotCancelAnOrderOnAResultItCannotUnderstand() throws Exception {
+        String id = placeOrder();
+
+        template.send(OrderTopics.PAYMENTS_RESULTS, id, "{\"orderId\": \"" + id + "\"}");
+        template.send(OrderTopics.PAYMENTS_RESULTS, id, "not json");
+        paymentResult(UUID.randomUUID().toString(), "SUCCEEDED", "null");
+        paymentResult(id, "SUCCEEDED", "null");
+
+        awaitStatus(id, OrderStatus.CONFIRMED);
+    }
+
+    private String placeOrder() throws Exception {
+        var response = mvc.perform(post("/orders").contentType(MediaType.APPLICATION_JSON).content(VALID_ORDER))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse();
+        return json.readTree(response.getContentAsString()).get("id").asString();
+    }
+
+    private void paymentResult(String orderId, String status, String reason) {
+        paymentResult(orderId, orderId, status, reason);
+    }
+
+    private void paymentResult(String key, String orderId, String status, String reason) {
+        template.send(OrderTopics.PAYMENTS_RESULTS, key,
+                "{\"orderId\": \"%s\", \"status\": \"%s\", \"reason\": %s}".formatted(orderId, status, reason));
+    }
+
+    private void awaitStatus(String id, OrderStatus expected) {
+        Awaitility.await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> assertThat(
+                orders.findById(UUID.fromString(id)).orElseThrow().getStatus()).isEqualTo(expected));
     }
 
     @Test
