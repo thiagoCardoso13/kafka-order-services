@@ -6,7 +6,7 @@ should ignore the ones it does not know.
 
 ## `orders.placed`
 
-Published by order-service after an order is committed. 3 partitions. Consumed by payment-service.
+Published by order-service for each new order. 3 partitions. Consumed by payment-service.
 
 ```json
 {
@@ -21,7 +21,7 @@ Published by order-service after an order is committed. 3 partitions. Consumed b
 
 | Field | Meaning |
 |---|---|
-| `eventId` | Unique per event; consumers will use it to ignore duplicates. |
+| `eventId` | Unique per event, for tracing. Consumers detect repeats by `orderId`. |
 | `occurredAt` | When the order was created (UTC). |
 | `orderId` | The order, also the message key. |
 | `customerEmail` | Where the notification would go. Use made-up addresses only. |
@@ -51,18 +51,40 @@ simulated: it fails when the amount is above 1000.00 EUR. order-service moves a 
 
 ## Delivery
 
-An event can be delivered more than once: a consumer that stops before committing its offset reads
-the event again. A repeated order produces a second result with a new `eventId`; order-service
-ignores it because the order is no longer pending. notification-service does not detect it yet and
-records the same message again (fixed in phase 4).
+Delivery is **at least once**: an event is not lost, but it can arrive more than once. Each side
+copes with that.
 
-## Known limitations
+**Sending (order-service): transactional outbox.** The order and its event are written in the same
+database transaction. A relay reads pending events every 500 ms, sends them oldest first and marks
+each one only after Kafka accepted it. While Kafka is down, orders are still accepted and their
+events wait in the database. A crash between sending and marking sends the event again.
 
-The event is sent after the database commit and waits only in the producer's memory until Kafka
-accepts it. If Kafka stays unreachable (the producer gives up after 2 minutes by default) or the
-service stops first, the order is saved but the event is lost. Phase 4 replaces this with a
-transactional outbox.
+**Receiving: idempotent consumers.**
 
-A consumer that cannot process an event retries it a few times without waiting and then skips it,
-logging the error. After a short outage an order can therefore stay `PENDING`, or a notification can be missing. Phase 4 adds delayed
-retries and a dead-letter topic.
+| Service | A repeated event |
+|---|---|
+| payment-service | Does not charge again: it stores one payment per order and sends the same result again. |
+| order-service | Ignores a result for an order that is no longer `PENDING`. |
+| notification-service | Records one notification per order. |
+
+**Failures: retries and dead-letter topics.** A consumer retries a failed message after 1, 2, 4, 8
+and 16 seconds, then moves it to its own dead-letter topic, with the error in the record headers.
+Messages that can never succeed (unreadable, or missing a required field) go there at once.
+
+| Consumer | Dead-letter topic |
+|---|---|
+| payment-service | `orders.placed.payment-service.dlt` |
+| order-service | `payments.results.order-service.dlt` |
+| notification-service | `payments.results.notification-service.dlt` |
+
+## Limitations
+
+- Retries block their partition, so one failing message delays the orders behind it for about half
+  a minute. This keeps events of an order in sequence.
+- Dead letters are not replayed automatically. After a long database outage someone has to inspect
+  them and send them again.
+- Sent outbox rows are never deleted.
+- payment-service stores the payment before sending the result. With a real payment provider, a
+  crash between charging and storing could charge twice: the provider call would need an
+  idempotency key.
+- One Kafka broker and no replication: this is a local setup.

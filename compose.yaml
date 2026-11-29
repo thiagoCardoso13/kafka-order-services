@@ -1,4 +1,4 @@
-# Local environment: one Kafka broker (KRaft, no ZooKeeper), two PostgreSQL databases and the three services.
+# Local environment: one Kafka broker (KRaft, no ZooKeeper), one PostgreSQL per service and the three services.
 # The database passwords are local defaults; the databases are not published outside the Compose network.
 services:
   kafka:
@@ -51,6 +51,20 @@ services:
       timeout: 3s
       retries: 20
 
+  payment-postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: payments
+      POSTGRES_USER: payments
+      POSTGRES_PASSWORD: ${PAYMENT_DB_PASSWORD:-payments-local}
+    volumes:
+      - payment-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "payments", "-d", "payments"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
   order-service:
     build:
       context: .
@@ -80,11 +94,15 @@ services:
       args:
         SERVICE: payment-service
     environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://payment-postgres:5432/payments
+      DB_PASSWORD: ${PAYMENT_DB_PASSWORD:-payments-local}
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
     ports:
       - "127.0.0.1:8082:8082"
     depends_on:
       kafka:
+        condition: service_healthy
+      payment-postgres:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:8082/actuator/health"]
@@ -119,3 +137,4 @@ services:
 volumes:
   postgres-data:
   notification-data:
+  payment-data:

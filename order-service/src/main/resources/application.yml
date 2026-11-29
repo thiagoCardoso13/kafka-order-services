@@ -18,11 +18,22 @@ spring:
     producer:
       acks: all
       properties:
-        # Do not hold an HTTP request for the 60 s default when the broker is unreachable.
+        # Give up quickly on an unreachable broker: the outbox keeps the event and tries again.
         max.block.ms: 5000
+        request.timeout.ms: 5000
+        delivery.timeout.ms: 10000
   mvc:
     problemdetails:
       enabled: true
+
+outbox:
+  poll-interval: 500ms
+
+consumer:
+  retry:
+    # 1 + 2 + 4 + 8 + 16 s: rides out an interruption of about half a minute.
+    initial-delay: 1s
+    max-retries: 5
 
 server:
   port: 8081

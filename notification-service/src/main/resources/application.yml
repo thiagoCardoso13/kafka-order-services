@@ -19,6 +19,12 @@ spring:
     problemdetails:
       enabled: true
 
+consumer:
+  retry:
+    # 1 + 2 + 4 + 8 + 16 s: rides out an interruption of about half a minute.
+    initial-delay: 1s
+    max-retries: 5
+
 server:
   port: 8083
   shutdown: graceful

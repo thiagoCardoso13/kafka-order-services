@@ -22,6 +22,11 @@ class PaymentResultListener {
     @KafkaListener(topics = NotificationTopics.PAYMENTS_RESULTS)
     void on(String message) {
         Notification notification = Notification.about(json.readValue(message, PaymentResult.class));
+        // Results of one order share a partition, so they arrive one at a time; the unique constraint backs this up.
+        if (notifications.existsByOrderId(notification.getOrderId())) {
+            log.info("Order {} was already notified, ignoring a repeated result", notification.getOrderId());
+            return;
+        }
         notifications.save(notification);
         // The recipient is left out of the log on purpose: it is personal data.
         log.info("Would notify order {}: {}", notification.getOrderId(), notification.getSubject());

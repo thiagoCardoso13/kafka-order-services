@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # On a running Compose stack: places an order that is accepted and one that is declined, waits for the
 # payment service to settle them, then shows the notifications and the events that went through Kafka.
+# Finally stops Kafka, places another order and checks that it is settled once Kafka is back.
 set -euo pipefail
 
 place() { # unit price -> order id
@@ -11,7 +12,7 @@ place() { # unit price -> order id
 
 await_status() { # order id, expected status
   local order=""
-  for _ in $(seq 1 30); do
+  for _ in $(seq 1 90); do
     order=$(curl -fsS "http://localhost:8081/orders/$1")
     if [[ $order == *"\"status\":\"$2\""* ]]; then
       echo "Order $1 is $2"
@@ -54,3 +55,13 @@ show_notification "$declined" "Your order was cancelled"
 show_events orders.placed "$accepted"
 show_events payments.results "$accepted"
 show_events payments.results "$declined"
+
+echo "--- Kafka down"
+docker compose stop kafka >/dev/null 2>&1
+outage=$(place 5)
+echo "Order $outage was accepted while Kafka was stopped"
+sleep 15
+docker compose start kafka >/dev/null 2>&1
+echo "Kafka is starting again"
+await_status "$outage" CONFIRMED
+show_notification "$outage" "Your order is confirmed"

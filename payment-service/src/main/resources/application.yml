@@ -1,6 +1,11 @@
 spring:
   application:
     name: payment-service
+  # Its own database. Compose overrides these defaults with environment variables.
+  datasource:
+    url: jdbc:postgresql://localhost:5434/payments
+    username: payments
+    password: ${DB_PASSWORD:payments-local}
   kafka:
     bootstrap-servers: localhost:9092
     consumer:
@@ -13,6 +18,12 @@ spring:
 payment:
   # The simulation declines any order above this amount (EUR).
   limit: 1000.00
+
+consumer:
+  retry:
+    # 1 + 2 + 4 + 8 + 16 s: rides out an interruption of about half a minute.
+    initial-delay: 1s
+    max-retries: 5
 
 server:
   port: 8082

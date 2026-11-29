@@ -25,6 +25,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.junit.jupiter.Container;
@@ -34,7 +35,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-@SpringBootTest
+@SpringBootTest(properties = "consumer.retry.initial-delay=100ms")
 @AutoConfigureMockMvc
 @Testcontainers
 class OrderApiTest {
@@ -64,6 +65,9 @@ class OrderApiTest {
 
     @Autowired
     private KafkaTemplate<String, String> template;
+
+    @Autowired
+    private JdbcClient jdbc;
 
     @Test
     void storesTheOrderAndPublishesOneEvent() throws Exception {
@@ -174,6 +178,38 @@ class OrderApiTest {
     }
 
     @Test
+    void keepsTheEventWhileKafkaIsDownAndSendsItAfterwards() throws Exception {
+        String id;
+        kafka.getDockerClient().pauseContainerCmd(kafka.getContainerId()).exec();
+        try {
+            id = placeOrder();
+            // Longer than the producer's delivery timeout, so nothing is left waiting in its memory.
+            Thread.sleep(Duration.ofSeconds(12));
+            assertThat(unsentEvents(id)).isEqualTo(1);
+        } finally {
+            kafka.getDockerClient().unpauseContainerCmd(kafka.getContainerId()).exec();
+        }
+
+        Awaitility.await().atMost(Duration.ofSeconds(40)).until(() -> unsentEvents(id) == 0);
+        assertThat(eventsWithKey(id)).isNotEmpty();
+    }
+
+    @Test
+    void movesAnUnreadableResultToTheDeadLetterTopic() {
+        String key = UUID.randomUUID().toString();
+
+        template.send(OrderTopics.PAYMENTS_RESULTS, key, "not json");
+
+        assertThat(recordsWithKey(ConsumerErrorHandling.DEAD_LETTERS, key))
+                .extracting(ConsumerRecord::value).containsExactly("not json");
+    }
+
+    private long unsentEvents(String orderId) {
+        return jdbc.sql("select count(*) from outbox where message_key = ? and sent_at is null")
+                .param(orderId).query(Long.class).single();
+    }
+
+    @Test
     void reportsUp() throws Exception {
         mvc.perform(get("/actuator/health"))
                 .andExpect(status().isOk())
@@ -181,12 +217,16 @@ class OrderApiTest {
     }
 
     private List<ConsumerRecord<String, String>> eventsWithKey(String key) {
+        return recordsWithKey(OrderTopics.ORDERS_PLACED, key);
+    }
+
+    private List<ConsumerRecord<String, String>> recordsWithKey(String topic, String key) {
         Map<String, Object> config = Map.of(
                 ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers(),
                 ConsumerConfig.GROUP_ID_CONFIG, "test-" + UUID.randomUUID(),
                 ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
         try (var consumer = new KafkaConsumer<>(config, new StringDeserializer(), new StringDeserializer())) {
-            consumer.subscribe(List.of(OrderTopics.ORDERS_PLACED));
+            consumer.subscribe(List.of(topic));
             var found = new ArrayList<ConsumerRecord<String, String>>();
             long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
             while (found.isEmpty() && System.nanoTime() < deadline) {

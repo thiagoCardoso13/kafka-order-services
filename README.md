@@ -5,7 +5,8 @@ Order, payment and notification services in Java that talk to each other through
 **Work in progress.** The order service stores orders in PostgreSQL and publishes an `OrderPlaced`
 event to Kafka. The payment service consumes it, simulates the payment and publishes the result,
 which confirms or cancels the order. The notification service records the message that would be sent
-to the customer (no e-mail is sent). Reliability work comes next. See [the plan](docs/PLAN.md)
+to the customer (no e-mail is sent). Events go through a transactional outbox, consumers cope with
+repeated events, and failing messages are retried and then moved to dead-letter topics. See [the plan](docs/PLAN.md)
 and [the event contracts](docs/EVENTS.md).
 
 ## Run
@@ -27,7 +28,8 @@ curl -i -X POST http://localhost:8081/orders -H 'Content-Type: application/json'
 
 `GET /orders/{id}` returns the order: `PENDING` at first, then `CONFIRMED`, or `CANCELLED` when the
 total is above 1000.00 EUR (the payment is simulated). `scripts/smoke.sh` tries both and shows the
-events in Kafka.
+events in Kafka, then stops Kafka
+and checks that an order placed meanwhile is settled once it is back.
 
 `GET http://localhost:8083/notifications?orderId={id}` shows the message the customer would receive.
 

@@ -2,7 +2,6 @@ package com.thiago.orders.order;
 
 import java.util.Optional;
 import java.util.UUID;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -10,11 +9,11 @@ import org.springframework.transaction.annotation.Transactional;
 public class OrderService {
 
     private final OrderRepository orders;
-    private final ApplicationEventPublisher events;
+    private final Outbox outbox;
 
-    OrderService(OrderRepository orders, ApplicationEventPublisher events) {
+    OrderService(OrderRepository orders, Outbox outbox) {
         this.orders = orders;
-        this.events = events;
+        this.outbox = outbox;
     }
 
     @Transactional
@@ -23,7 +22,8 @@ public class OrderService {
                 .map(item -> new OrderItem(item.product(), item.quantity(), item.unitPrice().setScale(2)))
                 .toList();
         Order order = orders.save(Order.place(request.customerEmail(), items));
-        events.publishEvent(OrderPlaced.of(order));
+        // The order id is the key: all events of one order go to the same partition and keep their order.
+        outbox.add(OrderTopics.ORDERS_PLACED, order.getId().toString(), OrderPlaced.of(order));
         return order;
     }
 

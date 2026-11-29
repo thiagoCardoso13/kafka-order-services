@@ -1,5 +1,7 @@
 package com.thiago.orders.payment;
 
+import java.util.Objects;
+import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -16,24 +18,36 @@ class OrderPlacedListener {
     private static final Logger log = LoggerFactory.getLogger(OrderPlacedListener.class);
 
     private final PaymentSimulator payments;
+    private final PaymentStore store;
     private final KafkaTemplate<String, String> kafka;
     private final JsonMapper json;
 
-    OrderPlacedListener(PaymentSimulator payments, KafkaTemplate<String, String> kafka, JsonMapper json) {
+    OrderPlacedListener(PaymentSimulator payments, PaymentStore store, KafkaTemplate<String, String> kafka,
+            JsonMapper json) {
         this.payments = payments;
+        this.store = store;
         this.kafka = kafka;
         this.json = json;
     }
 
     /**
-     * Waits for Kafka to accept the result before returning. The offset of the order is committed only after
-     * that, so a crash in between means the order is processed again rather than forgotten.
+     * Charges an order once. A repeated delivery does not charge again: it sends the stored result again,
+     * because the first attempt may have stopped before Kafka received it. The offset is committed only
+     * after Kafka accepted the result.
      */
     @KafkaListener(topics = PaymentTopics.ORDERS_PLACED)
     void on(String message) throws InterruptedException, ExecutionException, TimeoutException {
-        PaymentResult result = payments.pay(json.readValue(message, OrderPlaced.class));
-        kafka.send(PaymentTopics.PAYMENTS_RESULTS, result.orderId().toString(), json.writeValueAsString(result))
-                .get(10, TimeUnit.SECONDS);
+        OrderPlaced order = json.readValue(message, OrderPlaced.class);
+        UUID orderId = Objects.requireNonNull(order.orderId(), "orderId");
+        String result = store.findResult(orderId).orElseGet(() -> charge(order));
+        kafka.send(PaymentTopics.PAYMENTS_RESULTS, orderId.toString(), result).get(15, TimeUnit.SECONDS);
+    }
+
+    private String charge(OrderPlaced order) {
+        PaymentResult result = payments.pay(order);
+        String message = json.writeValueAsString(result);
+        store.save(result, message);
         log.info("Payment for order {}: {}", result.orderId(), result.status());
+        return message;
     }
 }

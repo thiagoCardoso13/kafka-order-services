@@ -20,18 +20,27 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.kafka.KafkaContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-@SpringBootTest
+@SpringBootTest(properties = "consumer.retry.initial-delay=100ms")
 @AutoConfigureMockMvc
 @Testcontainers
 class PaymentFlowTest {
+
+    @Container
+    @ServiceConnection
+    static final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:17-alpine");
+
+    @Autowired
+    private JdbcClient jdbc;
 
     @Container
     @ServiceConnection
@@ -67,6 +76,29 @@ class PaymentFlowTest {
     }
 
     @Test
+    void chargesARepeatedOrderOnlyOnceAndSendsTheSameResult() {
+        String orderId = UUID.randomUUID().toString();
+
+        place(orderId, "20.00");
+        place(orderId, "20.00");
+
+        List<JsonNode> results = recordsWithKey(PaymentTopics.PAYMENTS_RESULTS, orderId, 2);
+        assertThat(results).hasSize(2);
+        assertThat(results.get(1)).isEqualTo(results.get(0));
+        assertThat(jdbc.sql("select count(*) from payments where order_id = ?::uuid")
+                .param(orderId).query(Long.class).single()).isEqualTo(1);
+    }
+
+    @Test
+    void movesAnOrderWithoutAnAmountToTheDeadLetterTopic() {
+        String orderId = UUID.randomUUID().toString();
+
+        template.send(PaymentTopics.ORDERS_PLACED, orderId, "{\"orderId\": \"" + orderId + "\"}");
+
+        assertThat(recordsWithKey(ConsumerErrorHandling.DEAD_LETTERS, orderId, 1)).hasSize(1);
+    }
+
+    @Test
     void keepsProcessingAfterAMessageItCannotRead() {
         String orderId = UUID.randomUUID().toString();
         // Same key, so both messages are in the same partition and in this order.
@@ -93,17 +125,21 @@ class PaymentFlowTest {
     }
 
     private List<JsonNode> resultsFor(String orderId) {
+        return recordsWithKey(PaymentTopics.PAYMENTS_RESULTS, orderId, 1);
+    }
+
+    private List<JsonNode> recordsWithKey(String topic, String key, int expected) {
         Map<String, Object> config = Map.of(
                 ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers(),
                 ConsumerConfig.GROUP_ID_CONFIG, "test-" + UUID.randomUUID(),
                 ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
         try (var consumer = new KafkaConsumer<>(config, new StringDeserializer(), new StringDeserializer())) {
-            consumer.subscribe(List.of(PaymentTopics.PAYMENTS_RESULTS));
+            consumer.subscribe(List.of(topic));
             var found = new ArrayList<JsonNode>();
             long deadline = System.nanoTime() + Duration.ofSeconds(20).toNanos();
-            while (found.isEmpty() && System.nanoTime() < deadline) {
+            while (found.size() < expected && System.nanoTime() < deadline) {
                 consumer.poll(Duration.ofMillis(500)).forEach(record -> {
-                    if (orderId.equals(record.key())) {
+                    if (key.equals(record.key())) {
                         found.add(json.readTree(record.value()));
                     }
                 });

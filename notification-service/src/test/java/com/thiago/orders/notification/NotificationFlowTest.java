@@ -6,23 +6,32 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.Duration;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import org.apache.kafka.clients.consumer.ConsumerConfig;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.common.serialization.StringDeserializer;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.ArgumentMatchers;
+import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.dao.TransientDataAccessResourceException;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
-@SpringBootTest
+@SpringBootTest(properties = {"consumer.retry.initial-delay=100ms", "consumer.retry.max-retries=3"})
 @AutoConfigureMockMvc
 @Testcontainers
 class NotificationFlowTest {
@@ -38,7 +47,7 @@ class NotificationFlowTest {
     @Autowired
     private KafkaTemplate<String, String> template;
 
-    @Autowired
+    @MockitoSpyBean
     private NotificationRepository notifications;
 
     @Autowired
@@ -73,6 +82,69 @@ class NotificationFlowTest {
 
         await(orderId);
         assertThat(notifications.findByOrderIdOrderByCreatedAt(orderId)).hasSize(1);
+    }
+
+    @Test
+    void recordsOneNotificationForARepeatedResult() {
+        UUID orderId = UUID.randomUUID();
+        UUID marker = UUID.randomUUID();
+
+        send(orderId, result(orderId, "SUCCEEDED", "null"));
+        send(orderId, result(orderId, "SUCCEEDED", "null"));
+        // Same key, so it is processed after both.
+        send(orderId, result(marker, "SUCCEEDED", "null"));
+
+        await(marker);
+        assertThat(notifications.findByOrderIdOrderByCreatedAt(orderId)).hasSize(1);
+    }
+
+    @Test
+    void retriesAfterATemporaryFailure() {
+        UUID orderId = UUID.randomUUID();
+        // The first two attempts fail as if the database were briefly away, then the spy delegates to the
+        // real repository again (a repository is an interface, so there is no "real method" to call).
+        var delegate = Mockito.mockingDetails(notifications).getMockCreationSettings().getDefaultAnswer();
+        Mockito.doThrow(new TransientDataAccessResourceException("down"))
+                .doThrow(new TransientDataAccessResourceException("down"))
+                .doAnswer(delegate)
+                .when(notifications).save(ArgumentMatchers.argThat(n -> n != null && orderId.equals(n.getOrderId())));
+
+        send(orderId, result(orderId, "SUCCEEDED", "null"));
+
+        await(orderId);
+        assertThat(notifications.findByOrderIdOrderByCreatedAt(orderId)).hasSize(1);
+    }
+
+    @Test
+    void movesAResultThatKeepsFailingToTheDeadLetterTopic() {
+        UUID orderId = UUID.randomUUID();
+        Mockito.doThrow(new TransientDataAccessResourceException("down"))
+                .when(notifications).save(ArgumentMatchers.argThat(n -> n != null && orderId.equals(n.getOrderId())));
+
+        send(orderId, result(orderId, "SUCCEEDED", "null"));
+
+        assertThat(isDeadLettered(orderId)).isTrue();
+        Mockito.verify(notifications, Mockito.times(4))
+                .save(ArgumentMatchers.argThat(n -> n != null && orderId.equals(n.getOrderId())));
+    }
+
+    private boolean isDeadLettered(UUID orderId) {
+        Map<String, Object> config = Map.of(
+                ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers(),
+                ConsumerConfig.GROUP_ID_CONFIG, "test-" + UUID.randomUUID(),
+                ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
+        try (var consumer = new KafkaConsumer<>(config, new StringDeserializer(), new StringDeserializer())) {
+            consumer.subscribe(List.of(ConsumerErrorHandling.DEAD_LETTERS));
+            long deadline = System.nanoTime() + Duration.ofSeconds(20).toNanos();
+            while (System.nanoTime() < deadline) {
+                for (var record : consumer.poll(Duration.ofMillis(500))) {
+                    if (orderId.toString().equals(record.key())) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
     }
 
     @Test
