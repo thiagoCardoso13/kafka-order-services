@@ -1,0 +1,13 @@
+.git
+.github
+.idea
+.vscode
+.DS_Store
+**/target
+docs
+*.md
+.env
+.env.*
+compose.yaml
+Dockerfile
+.dockerignore
