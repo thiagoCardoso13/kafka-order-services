@@ -19,6 +19,8 @@
         <module>order-service</module>
         <module>payment-service</module>
         <module>notification-service</module>
+        <!-- Last: it runs the jars the modules above package. -->
+        <module>e2e-tests</module>
     </modules>
 
     <properties>

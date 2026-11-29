@@ -35,7 +35,11 @@ and checks that an order placed meanwhile is settled once it is back.
 
 ## Test
 
-Needs Java 21 and Docker (the tests start PostgreSQL and Kafka in containers with Testcontainers).
+Needs Java 21 and Docker. The tests use real Kafka and PostgreSQL containers (Testcontainers).
+
+- Each service is tested on its own, including repeated events, retries and dead letters.
+- [`e2e-tests`](e2e-tests) then runs the three packaged services together and checks the whole
+  flow, a repeated delivery, and orders placed while the payment or notification service is down.
 
 ```bash
 ./mvnw verify

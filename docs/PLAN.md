@@ -45,4 +45,5 @@ quota first).
    Done on 2026-11-29 (details and limitations in [EVENTS.md](EVENTS.md)). payment-service got
    its own database.
 5. End-to-end tests with Testcontainers, including duplicate delivery and a service being down.
+   Done on 2026-11-29 in `e2e-tests`.
 6. Present: README, diagram, demo GIF, portfolio, LinkedIn.
