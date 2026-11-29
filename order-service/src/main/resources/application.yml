@@ -1,6 +1,25 @@
 spring:
   application:
     name: order-service
+  # Defaults are for running outside Compose; Compose overrides them with environment variables.
+  datasource:
+    url: jdbc:postgresql://localhost:5432/orders
+    username: orders
+    password: ${DB_PASSWORD:orders-local}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  kafka:
+    bootstrap-servers: localhost:9092
+    producer:
+      acks: all
+      properties:
+        # Do not hold an HTTP request for the 60 s default when the broker is unreachable.
+        max.block.ms: 5000
+  mvc:
+    problemdetails:
+      enabled: true
 
 server:
   port: 8081

@@ -1,4 +1,5 @@
-# Local environment: one Kafka broker (KRaft, no ZooKeeper) and the three services.
+# Local environment: one Kafka broker (KRaft, no ZooKeeper), PostgreSQL and the three services.
+# The database password is a local default; PostgreSQL is not published outside the Compose network.
 services:
   kafka:
     image: apache/kafka:4.4.0
@@ -20,15 +21,35 @@ services:
       retries: 10
       start_period: 10s
 
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: orders
+      POSTGRES_USER: orders
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-orders-local}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "orders", "-d", "orders"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
   order-service:
     build:
       context: .
       args:
         SERVICE: order-service
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/orders
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      DB_PASSWORD: ${DB_PASSWORD:-orders-local}
     ports:
       - "127.0.0.1:8081:8081"
     depends_on:
       kafka:
+        condition: service_healthy
+      postgres:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:8081/actuator/health"]
@@ -70,3 +91,6 @@ services:
       timeout: 3s
       retries: 20
       start_period: 20s
+
+volumes:
+  postgres-data:

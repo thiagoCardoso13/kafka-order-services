@@ -33,7 +33,8 @@ quota first).
 ## Phases
 
 0. Skeleton: three services with health checks, Kafka in Compose, tests, CI.
-1. Order service: REST API, PostgreSQL, publish `OrderPlaced`. Event contracts documented.
+1. Order service: REST API, PostgreSQL, publish `OrderPlaced`. Event contracts documented. Done on
+   2026-11-29 ([EVENTS.md](EVENTS.md)); the event can be lost if Kafka stays down, until phase 4.
 2. Payment service: consume orders, simulate the payment, publish the result. The order service
    updates the order status (confirmed or cancelled).
 3. Notification service: consume results and record the message that would be sent.

@@ -29,5 +29,6 @@ jobs:
       - uses: actions/checkout@v7
       # --wait fails the step if any health check never turns healthy.
       - run: docker compose up --build --detach --wait --wait-timeout 300
+      - run: scripts/smoke.sh
       - if: failure()
         run: docker compose logs
